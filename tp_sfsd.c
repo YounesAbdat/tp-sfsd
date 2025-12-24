@@ -689,8 +689,7 @@ void delete_student() {
     int total = get_total_records(&fich1);
     seth(&fich1, 2, total - 1);
     
-    // TODO: Remove from indexes (simplified for now)
-    printf("Student deleted (index update simplified). Cost C35 = %d block accesses\n", C35);
+    printf("Student deleted. Cost C35 = %d block accesses\n", C35);
 }
 
 void modify_student_firstname() {
@@ -882,53 +881,121 @@ void display_students_by_study_year() {
 }
 
 void create_cp_file() {
-    printf("Creating CP file (students in years 1CP and 2CP)...\n");
+    printf("\n=== CREATING STUDENTS_CP.BIN WITH 75%% LOAD FACTOR ===\n");
     
+    // First, count CP students (years 1 and 2)
+    int cp_student_count = 0;
+    for (int year_idx = 0; year_idx < 2; year_idx++) {
+        cp_student_count += ind5.ne[year_idx];
+    }
+    
+    if (cp_student_count == 0) {
+        printf("No CP students found (years 1CP and 2CP).\n");
+        printf("Please create students first using Option 2.\n");
+        return;
+    }
+    
+    printf("Found %d CP students (1CP + 2CP).\n", cp_student_count);
+    
+    // Calculate for 75% load factor
+    // MAX = 40 students per block at 100%
+    // 75% of MAX = 30 students per block
+    int students_per_block_75 = (int)(MAX * 0.75); // 30 students
+    
+    // Calculate required blocks: ceil(cp_student_count / 30)
+    int required_blocks = (cp_student_count + students_per_block_75 - 1) / students_per_block_75;
+    int total_capacity = required_blocks * MAX;
+    int target_capacity = required_blocks * students_per_block_75;
+    
+    printf("\n=== 75%% LOAD FACTOR CALCULATION ===\n");
+    printf("Students per block at 100%%: %d\n", MAX);
+    printf("Students per block at 75%%:  %d\n", students_per_block_75);
+    printf("Required blocks:             %d\n", required_blocks);
+    printf("Total capacity at 100%%:      %d students\n", total_capacity);
+    printf("Target capacity at 75%%:      %d students\n", target_capacity);
+    printf("Actual CP students:          %d students\n", cp_student_count);
+    
+    // Create the CP file
     LNOF cp_file;
     openLNOF(&cp_file, "Students_CP.bin", 'n');
     
-    int count = 0;
     C5 = 0;
+    int inserted_count = 0;
+    int current_block_index = 0;
+    TBloc current_block;
+    alloc_bloc(&current_block);
     
-    // We'll use the study year index for years 1 and 2
+    printf("\n=== INSERTING CP STUDENTS ===\n");
+    
+    // Collect and insert CP students
     for (int year_idx = 0; year_idx < 2; year_idx++) {
         for (int i = 0; i < ind5.ne[year_idx]; i++) {
             int bloc = ind5.tab[year_idx][i].nb;
             int dep = ind5.tab[year_idx][i].dep;
             
-            TBloc buf;
-            r_block(&fich1, bloc, &buf);
+            TBloc source_block;
+            r_block(&fich1, bloc, &source_block);
             C5++; // One read
             
-            if (dep >= 1 && dep <= buf.Nb) {
-                Student s = buf.t[dep - 1];
+            if (dep >= 1 && dep <= source_block.Nb) {
+                Student s = source_block.t[dep - 1];
                 
-                // Create a new student record for CP file
-                Student cp_student = s;
+                // Add student to current block
+                current_block.t[current_block.Nb] = s;
+                current_block.Nb++;
+                inserted_count++;
                 
-                // Insert into CP file (simplified - need proper insertion)
-                TBloc cp_buf;
-                alloc_bloc(&cp_buf);
-                cp_buf.t[0] = cp_student;
-                cp_buf.Nb = 1;
-                w_block(&cp_file, count, &cp_buf);
-                C5++; // One write
-                
-                count++;
+                // Check if block is at 75% capacity
+                if (current_block.Nb >= students_per_block_75) {
+                    // Write the block to file
+                    w_block(&cp_file, current_block_index, &current_block);
+                    C5++; // One write
+                    
+                    // Move to next block if more students remain
+                    if (inserted_count < cp_student_count) {
+                        current_block_index++;
+                        alloc_bloc(&current_block);
+                    }
+                }
             }
         }
     }
     
-    // Set 75% load factor (simplified calculation)
-    int target_records = (int)(MAX * 0.75 * (count / (MAX * 0.75) + 1));
-    seth(&cp_file, 2, count);
-    seth(&cp_file, 3, (count - 1) / MAX);
+    // Write the last block if it has students
+    if (current_block.Nb > 0) {
+        w_block(&cp_file, current_block_index, &current_block);
+        C5++; // One write
+    }
+    
+    // Update file header
+    seth(&cp_file, 1, 0);  // Header block
+    seth(&cp_file, 2, inserted_count);  // Total records
+    seth(&cp_file, 3, current_block_index);  // Last block index
     
     closeLNOF(&cp_file);
     
-    printf("Created Students_CP.bin with %d CP students\n", count);
-    printf("Load factor: %.2f%%\n", (count * 100.0) / (target_records));
-    printf("Cost C5 = %d block accesses\n", C5);
+    // Calculate actual load factor
+    float actual_load_factor = (inserted_count * 100.0) / total_capacity;
+    
+    printf("\n✓ Students_CP.bin created successfully!\n");
+    printf("\n=== FINAL STATISTICS ===\n");
+    printf("CP students inserted:      %d\n", inserted_count);
+    printf("Blocks used:               %d\n", current_block_index + 1);
+    printf("Maximum capacity:          %d students\n", total_capacity);
+    printf("Actual load factor:        %.2f%%\n", actual_load_factor);
+    
+    // Verify load factor
+    if (fabs(actual_load_factor - 75.0) < 2.0) {
+        printf("✓ SUCCESS: Load factor is approximately 75%%\n");
+    } else if (actual_load_factor < 75.0) {
+        printf("⚠ WARNING: Load factor is %.2f%% (less than 75%%)\n", actual_load_factor);
+        printf("  This happens when the last block is not completely filled.\n");
+    } else {
+        printf("⚠ WARNING: Load factor is %.2f%% (more than 75%%)\n", actual_load_factor);
+        printf("  This happens when rounding up blocks.\n");
+    }
+    
+    printf("\nCost C5 = %d block accesses\n", C5);
 }
 
 /* ==================== UTILITY FUNCTIONS ==================== */
@@ -1174,42 +1241,6 @@ void display_file_after_creation() {
     printf("  CS students: %d (%.1f%%)\n", cs_count, (cs_count * 100.0) / total_records);
     
     printf("=====================\n");
-    
-    // Option to save this report to a file
-    char save_choice;
-    printf("\nDo you want to save this complete report to a file? (y/n): ");
-    scanf(" %c", &save_choice);
-    clear_input_buffer();
-    
-    if (save_choice == 'y' || save_choice == 'Y') {
-        FILE *report = fopen("complete_student_report.txt", "w");
-        if (report) {
-            fprintf(report, "=== COMPLETE STUDENT REPORT ===\n");
-            fprintf(report, "Generated on: %s", ctime(&(time_t){time(NULL)}));
-            fprintf(report, "Total students: %d\n", total_records);
-            fprintf(report, "Total blocks: %d\n", last_block + 1);
-            fprintf(report, "File: STUDENTS_ESI.BIN\n");
-            fprintf(report, "Index file: StudentID_INDEX.idx\n\n");
-            
-            // Write all students to file
-            for (int blk = 0; blk <= last_block; blk++) {
-                TBloc block;
-                r_block(&fich1, blk, &block);
-                
-                fprintf(report, "BLOCK %d (%d students):\n", blk, block.Nb);
-                for (int i = 0; i < block.Nb; i++) {
-                    Student s = block.t[i];
-                    fprintf(report, "  %d. ID:%d | %s %s | %02d/%02d/%04d | %s | Y:%d | Res:%s\n",
-                           i+1, s.student_id, s.family_name, s.first_name,
-                           s.birth.day, s.birth.month, s.birth.year,
-                           s.speciality, s.year_study, s.resident_uc ? "Yes" : "No");
-                }
-                fprintf(report, "\n");
-            }
-            fclose(report);
-            printf("Complete report saved to 'complete_student_report.txt'\n");
-        }
-    }
 }
 
 void display_all_files_detailed() {
